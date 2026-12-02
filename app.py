@@ -1,61 +1,20 @@
 import streamlit as st
-import re
-import html
 from supabase import create_client
 from transformers import pipeline
+import torch
+import html
+import re
 
 # --------------------------------------------------
-# PAGE CONFIG
+# PAGE CONFIGURATION
 # --------------------------------------------------
 
 st.set_page_config(
     page_title="SloganMaker AI",
     page_icon="✨",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
-
-# --------------------------------------------------
-# CUSTOM DESIGN
-# --------------------------------------------------
-
-st.markdown("""
-<style>
-.stApp {
-    background: linear-gradient(135deg, #080d1b, #111a31, #101d2b);
-    color: #f3f6ff;
-}
-
-section[data-testid="stSidebar"] {
-    background: #0b1222;
-}
-
-h1, h2, h3 {
-    color: #f5f7ff !important;
-}
-
-.stButton > button,
-.stFormSubmitButton > button {
-    background: linear-gradient(90deg, #19c6c1, #4b83ff);
-    color: white;
-    border: none;
-    border-radius: 12px;
-    font-weight: bold;
-}
-
-.slogan-card {
-    background: rgba(20, 32, 56, 0.9);
-    border: 1px solid rgba(91, 214, 220, 0.35);
-    border-radius: 14px;
-    padding: 16px;
-    margin: 10px 0;
-    color: #f8fbff;
-    font-size: 17px;
-}
-</style>
-""", unsafe_allow_html=True)
-
-st.title("✨ SloganMaker AI")
-st.caption("Create catchy and meaningful slogans for your brand.")
 
 # --------------------------------------------------
 # SUPABASE CONNECTION
@@ -68,161 +27,33 @@ def connect_supabase():
         st.secrets["supabase"]["anon_key"]
     )
 
-try:
-    supabase = connect_supabase()
-    supabase_connected = True
-except Exception:
-    supabase = None
-    supabase_connected = False
+
+def get_supabase():
+    try:
+        return connect_supabase()
+    except Exception as error:
+        st.error(
+            "Supabase connection is not configured. "
+            "Check the Secrets settings in Streamlit."
+        )
+        st.caption(f"Connection detail: {error}")
+        return None
+
 
 # --------------------------------------------------
 # AI MODEL
 # --------------------------------------------------
 
-MODEL_NAME = "google/flan-t5-base"
-
-@st.cache_resource(show_spinner="Loading AI model...")
+@st.cache_resource
 def load_model():
+    device = 0 if torch.cuda.is_available() else -1
+
     return pipeline(
         "text2text-generation",
-        model=MODEL_NAME,
-        tokenizer=MODEL_NAME,
-        device=-1
+        model="google/flan-t5-base",
+        device=device
     )
 
-# --------------------------------------------------
-# SLOGAN CLEANING
-# --------------------------------------------------
-
-def clean_slogans(text, count):
-    text = text.replace("•", "\n")
-    lines = re.split(r"\n|(?<=[.!?])\s+(?=[A-Z])", text)
-
-    slogans = []
-    seen = set()
-
-    for line in lines:
-        line = re.sub(
-            r"^\s*(?:\d+[\).:-]|[-*])\s*",
-            "",
-            line
-        )
-
-        line = line.strip(' "\'`')
-        line = re.sub(
-            r"^(slogan|tagline)\s*:\s*",
-            "",
-            line,
-            flags=re.IGNORECASE
-        )
-
-        line = re.sub(r"\s+", " ", line).strip()
-
-        if len(line) < 8 or len(line) > 120:
-            continue
-
-        if len(line.split()) > 15:
-            continue
-
-        key = line.lower().rstrip(".!")
-
-        if key not in seen:
-            seen.add(key)
-            slogans.append(line.rstrip(".!"))
-
-        if len(slogans) >= count:
-            break
-
-    return slogans
-
-# --------------------------------------------------
-# FALLBACK SLOGANS
-# --------------------------------------------------
-
-def fallback_slogans(brand, description, count):
-    product = description.strip().lower()
-    product = re.sub(r"[.!?]+$", "", product)
-
-    slogans = [
-        f"{brand}: Better {product}, every day",
-        f"Make every moment better with {brand}",
-        f"{brand}: Made for moments that matter",
-        f"Discover a better way with {brand}",
-        f"{brand}: Quality you can count on",
-        f"Bring more to your day with {brand}",
-        f"{brand}: Your everyday, reimagined",
-        f"Fresh ideas. Better experiences. {brand}",
-        f"{brand}: Built for what's next",
-        f"Make life better with {brand}"
-    ]
-
-    return slogans[:count]
-
-# --------------------------------------------------
-# GENERATE SLOGANS
-# --------------------------------------------------
-
-def generate_slogans(
-    brand,
-    category,
-    description,
-    tone,
-    count
-):
-    try:
-        model = load_model()
-
-        prompt = f"""
-Write {count} unique advertising slogans.
-
-Brand name: {brand}
-Business category: {category}
-Product description: {description}
-Tone: {tone}
-
-Requirements:
-- Make slogans directly relevant to the product.
-- Use natural and meaningful English.
-- Keep each slogan short and memorable.
-- Avoid repeating the brand name in every slogan.
-- Avoid generic slogans.
-- Write one slogan per line.
-"""
-
-        result = model(
-            prompt,
-            max_new_tokens=150,
-            do_sample=True,
-            temperature=0.8,
-            top_p=0.9
-        )[0]["generated_text"]
-
-        slogans = clean_slogans(result, count)
-
-        if len(slogans) < count:
-            backup = fallback_slogans(
-                brand,
-                description,
-                count
-            )
-
-            for slogan in backup:
-                if slogan.lower() not in [
-                    item.lower() for item in slogans
-                ]:
-                    slogans.append(slogan)
-
-                if len(slogans) >= count:
-                    break
-
-        return slogans[:count]
-
-    except Exception:
-        return fallback_slogans(
-            brand,
-            description,
-            count
-        )
 
 # --------------------------------------------------
 # SESSION STATE
@@ -231,119 +62,404 @@ Requirements:
 if "user" not in st.session_state:
     st.session_state.user = None
 
-if "slogans" not in st.session_state:
-    st.session_state.slogans = []
+if "access_token" not in st.session_state:
+    st.session_state.access_token = None
 
-if "brand_name" not in st.session_state:
-    st.session_state.brand_name = ""
+if "refresh_token" not in st.session_state:
+    st.session_state.refresh_token = None
 
-if "category" not in st.session_state:
-    st.session_state.category = ""
+if "generated_slogans" not in st.session_state:
+    st.session_state.generated_slogans = []
 
-if "description" not in st.session_state:
-    st.session_state.description = ""
+if "last_brand" not in st.session_state:
+    st.session_state.last_brand = ""
 
-if "tone" not in st.session_state:
-    st.session_state.tone = ""
+if "last_category" not in st.session_state:
+    st.session_state.last_category = ""
+
+if "last_description" not in st.session_state:
+    st.session_state.last_description = ""
+
+if "last_tone" not in st.session_state:
+    st.session_state.last_tone = ""
+
 
 # --------------------------------------------------
-# LOGIN AND REGISTER
+# RESTORE AUTH SESSION
+# --------------------------------------------------
+
+supabase = get_supabase()
+
+if (
+    supabase
+    and st.session_state.user
+    and st.session_state.access_token
+    and st.session_state.refresh_token
+):
+    try:
+        supabase.auth.set_session(
+            st.session_state.access_token,
+            st.session_state.refresh_token
+        )
+    except Exception:
+        st.session_state.user = None
+        st.session_state.access_token = None
+        st.session_state.refresh_token = None
+
+
+# --------------------------------------------------
+# AUTHENTICATION HELPERS
+# --------------------------------------------------
+
+def set_auth_session(response):
+    user = getattr(response, "user", None)
+    session = getattr(response, "session", None)
+
+    if not user:
+        return False
+
+    st.session_state.user = user
+
+    if session:
+        st.session_state.access_token = session.access_token
+        st.session_state.refresh_token = session.refresh_token
+
+        try:
+            supabase.auth.set_session(
+                session.access_token,
+                session.refresh_token
+            )
+        except Exception:
+            pass
+
+        return True
+
+    return False
+
+
+def logout():
+    try:
+        if supabase:
+            supabase.auth.sign_out()
+    except Exception:
+        pass
+
+    st.session_state.user = None
+    st.session_state.access_token = None
+    st.session_state.refresh_token = None
+    st.session_state.generated_slogans = []
+
+
+# --------------------------------------------------
+# SLOGAN GENERATION
+# --------------------------------------------------
+
+def clean_slogan(text):
+    text = re.sub(r"^\s*[\d\.\-\)\:]+\s*", "", text)
+    text = text.replace('"', "").replace("'", "")
+    text = re.sub(r"\s+", " ", text)
+    return text.strip(" .,:;-")
+
+
+def generate_slogans(brand, category, description, tone, count):
+    prompt = (
+        f"Write {count} short, memorable, meaningful marketing slogans "
+        f"for the brand {brand}. "
+        f"Business category: {category}. "
+        f"Product or service: {description}. "
+        f"Tone: {tone}. "
+        f"Each slogan must clearly relate to the product or service. "
+        f"Use simple natural English. "
+        f"Do not include explanations or numbering. "
+        f"Write one slogan per line."
+    )
+
+    try:
+        model = load_model()
+
+        result = model(
+            prompt,
+            max_new_tokens=160,
+            do_sample=True,
+            temperature=0.85,
+            top_p=0.92
+        )
+
+        output = result[0]["generated_text"]
+
+        lines = [
+            clean_slogan(line)
+            for line in output.splitlines()
+            if clean_slogan(line)
+        ]
+
+        slogans = []
+        for line in lines:
+            line = re.sub(r"^\d+[\.\)]\s*", "", line).strip()
+            if line and line.lower() not in [s.lower() for s in slogans]:
+                slogans.append(line)
+
+        if slogans:
+            return slogans[:count]
+
+    except Exception as error:
+        st.warning(
+            "The AI model could not load. Showing relevant template-based "
+            "slogan ideas instead."
+        )
+        st.caption(f"Model detail: {error}")
+
+    templates = [
+        f"{brand}: {description}, made better.",
+        f"Discover a better way with {brand}.",
+        f"{brand} — designed around what matters.",
+        f"Make every moment better with {brand}.",
+        f"{brand}: quality you can feel, value you can trust."
+    ]
+
+    return templates[:count]
+
+
+# --------------------------------------------------
+# SAVE SLOGAN TO SUPABASE
+# --------------------------------------------------
+
+def save_slogan(slogan):
+    if not supabase:
+        st.error("Supabase is not connected.")
+        return
+
+    if not st.session_state.user:
+        st.error("Please log in before saving a slogan.")
+        return
+
+    user_id = st.session_state.user.id
+
+    row = {
+        "user_id": user_id,
+        "brand_name": st.session_state.last_brand,
+        "category": st.session_state.last_category,
+        "product_description": st.session_state.last_description,
+        "tone": st.session_state.last_tone,
+        "slogan_text": slogan
+    }
+
+    try:
+        supabase.table("slogans").insert(row).execute()
+        st.success("Slogan saved to Supabase.")
+    except Exception as error:
+        st.error("Could not save the slogan to Supabase.")
+        st.caption(f"Database detail: {error}")
+
+
+# --------------------------------------------------
+# LOAD SAVED SLOGANS
+# --------------------------------------------------
+
+def load_saved_slogans():
+    if not supabase or not st.session_state.user:
+        return []
+
+    try:
+        response = (
+            supabase.table("slogans")
+            .select("*")
+            .eq("user_id", st.session_state.user.id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return response.data or []
+    except Exception as error:
+        st.error("Could not load saved slogans.")
+        st.caption(f"Database detail: {error}")
+        return []
+
+
+# --------------------------------------------------
+# DELETE SAVED SLOGAN
+# --------------------------------------------------
+
+def delete_slogan(slogan_id):
+    if not supabase or not st.session_state.user:
+        return
+
+    try:
+        (
+            supabase.table("slogans")
+            .delete()
+            .eq("id", slogan_id)
+            .eq("user_id", st.session_state.user.id)
+            .execute()
+        )
+        st.success("Slogan deleted.")
+        st.rerun()
+    except Exception as error:
+        st.error("Could not delete the slogan.")
+        st.caption(f"Database detail: {error}")
+
+
+# --------------------------------------------------
+# CUSTOM STYLING
+# --------------------------------------------------
+
+st.markdown(
+    """
+    <style>
+    .stApp {
+        background: linear-gradient(135deg, #07111f, #111b35);
+        color: #f8fafc;
+    }
+
+    h1, h2, h3 {
+        color: #f8fafc;
+    }
+
+    .slogan-card {
+        background: rgba(255,255,255,0.08);
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 14px;
+        padding: 18px;
+        margin-bottom: 12px;
+    }
+
+    .slogan-text {
+        color: #ffffff;
+        font-size: 18px;
+        font-weight: 600;
+    }
+
+    .subtitle {
+        color: #a9b7cc;
+        font-size: 16px;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+
+# --------------------------------------------------
+# SIDEBAR: ACCOUNT
 # --------------------------------------------------
 
 with st.sidebar:
-    st.header("👤 Account")
+    st.title("👤 Account")
 
-    if not supabase_connected:
-        st.warning("Supabase connection not configured.")
+    if st.session_state.user:
+        st.success("You are logged in.")
+        st.write(st.session_state.user.email)
 
-    elif st.session_state.user:
-        st.success(
-            f"Logged in: {st.session_state.user.email}"
-        )
-
-        if st.button("Log out"):
-            try:
-                supabase.auth.sign_out()
-            except Exception:
-                pass
-
-            st.session_state.user = None
+        if st.button("Logout", use_container_width=True):
+            logout()
             st.rerun()
 
     else:
-        account_mode = st.radio(
-            "Choose account option",
-            ["Login", "Register"]
+        st.write("Choose account option")
+
+        auth_choice = st.radio(
+            "Account option",
+            ["Login", "Register"],
+            label_visibility="collapsed"
         )
 
-        with st.form("account_form"):
-            email = st.text_input("Email address")
+        email = st.text_input(
+            "Email address",
+            key="auth_email"
+        )
 
-            password = st.text_input(
-                "Password",
-                type="password"
-            )
+        password = st.text_input(
+            "Password",
+            type="password",
+            key="auth_password"
+        )
 
-            account_submit = st.form_submit_button(
-                account_mode
-            )
-
-        if account_submit:
-            if not email.strip() or len(password) < 6:
-                st.error(
-                    "Enter a valid email and password "
-                    "with at least 6 characters."
-                )
-
-            else:
-                try:
-                    if account_mode == "Login":
-                        result = (
-                            supabase.auth.sign_in_with_password({
-                                "email": email.strip(),
-                                "password": password
-                            })
-                        )
-
-                        st.session_state.user = result.user
-
-                        st.success("Login successful!")
-                        st.rerun()
-
-                    else:
-                        result = supabase.auth.sign_up({
-                            "email": email.strip(),
+        if auth_choice == "Register":
+            if st.button("Register", use_container_width=True):
+                if not supabase:
+                    st.error("Supabase is not configured.")
+                elif not email or not password:
+                    st.error("Enter your email and password.")
+                elif len(password) < 6:
+                    st.error("Password must contain at least 6 characters.")
+                else:
+                    try:
+                        response = supabase.auth.sign_up({
+                            "email": email,
                             "password": password
                         })
 
-                        if result.session:
-                            st.session_state.user = result.user
-                            st.success("Account created!")
+                        if set_auth_session(response):
+                            st.success("Registration successful.")
                             st.rerun()
                         else:
-                            st.success(
-                                "Account created. Please confirm "
-                                "your email, then log in."
+                            st.info(
+                                "Registration request completed. "
+                                "If email confirmation is enabled in Supabase, "
+                                "check your inbox and confirm your account, "
+                                "then log in."
                             )
 
-                except Exception as error:
-                    st.error(f"Account error: {error}")
+                    except Exception as error:
+                        st.error("Registration failed.")
+                        st.caption(str(error))
+
+        else:
+            if st.button("Login", use_container_width=True):
+                if not supabase:
+                    st.error("Supabase is not configured.")
+                elif not email or not password:
+                    st.error("Enter your email and password.")
+                else:
+                    try:
+                        response = supabase.auth.sign_in_with_password({
+                            "email": email,
+                            "password": password
+                        })
+
+                        if set_auth_session(response):
+                            st.success("Login successful.")
+                            st.rerun()
+                        else:
+                            st.error(
+                                "Login did not return a session. "
+                                "Check your email confirmation settings."
+                            )
+
+                    except Exception as error:
+                        st.error("Login failed.")
+                        st.caption(str(error))
 
     st.divider()
     st.caption("AI Model: google/flan-t5-base")
 
+
 # --------------------------------------------------
-# SLOGAN GENERATOR FORM
+# MAIN PAGE
 # --------------------------------------------------
 
-left, right = st.columns([1, 1])
+st.title("✨ SloganMaker AI")
+st.markdown(
+    '<p class="subtitle">Create catchy and meaningful slogans for your brand.</p>',
+    unsafe_allow_html=True
+)
 
-with left:
-    st.subheader("Create your slogans")
+if not supabase:
+    st.warning(
+        "Supabase connection not configured. "
+        "Check your Streamlit Secrets."
+    )
 
-    with st.form("slogan_generator_form"):
+left_col, right_col = st.columns([1.15, 1])
 
-        brand_name = st.text_input(
+# --------------------------------------------------
+# CREATE SLOGANS
+# --------------------------------------------------
+
+with left_col:
+    st.header("Create your slogans")
+
+    with st.form("slogan_form"):
+        brand = st.text_input(
             "Brand name",
             placeholder="Example: Nova"
         )
@@ -355,15 +471,16 @@ with left:
                 "Food & Beverage",
                 "Technology",
                 "Education",
-                "Health & Fitness",
+                "Health & Wellness",
                 "Beauty & Personal Care",
-                "Travel",
-                "Home & Living",
+                "Travel & Tourism",
+                "Environment",
+                "Sports & Fitness",
                 "Other"
             ]
         )
 
-        product_description = st.text_area(
+        description = st.text_area(
             "Product or service description",
             placeholder="Describe your product and its features..."
         )
@@ -373,186 +490,120 @@ with left:
             [
                 "Creative",
                 "Professional",
+                "Friendly",
                 "Funny",
-                "Emotional",
-                "Modern"
+                "Inspirational",
+                "Luxury",
+                "Bold"
             ]
         )
 
         count = st.slider(
             "Number of slogans",
-            min_value=3,
-            max_value=10,
-            value=5
+            min_value=1,
+            max_value=5,
+            value=3
         )
 
         generate_button = st.form_submit_button(
-            "✨ Generate slogans",
+            "✨ Generate Slogans",
             use_container_width=True
         )
 
     if generate_button:
-        if not brand_name.strip():
+        if not brand.strip():
             st.error("Please enter your brand name.")
-
-        elif not product_description.strip():
-            st.error("Please describe your product.")
-
+        elif not description.strip():
+            st.error("Please describe your product or service.")
         else:
-            with st.spinner("Generating slogans..."):
-                generated = generate_slogans(
-                    brand_name.strip(),
+            with st.spinner("Creating slogan ideas..."):
+                slogans = generate_slogans(
+                    brand.strip(),
                     category,
-                    product_description.strip(),
+                    description.strip(),
                     tone,
                     count
                 )
 
-            st.session_state.slogans = generated
-            st.session_state.brand_name = brand_name.strip()
-            st.session_state.category = category
-            st.session_state.description = (
-                product_description.strip()
-            )
-            st.session_state.tone = tone
+            st.session_state.generated_slogans = slogans
+            st.session_state.last_brand = brand.strip()
+            st.session_state.last_category = category
+            st.session_state.last_description = description.strip()
+            st.session_state.last_tone = tone
+
 
 # --------------------------------------------------
-# DISPLAY SLOGANS
+# DISPLAY GENERATED SLOGANS
 # --------------------------------------------------
 
-with right:
-    st.subheader("Your slogan ideas")
+with right_col:
+    st.header("Your slogan ideas")
 
-    if st.session_state.slogans:
-
+    if st.session_state.generated_slogans:
         for index, slogan in enumerate(
-            st.session_state.slogans,
-            start=1
+            st.session_state.generated_slogans
         ):
             st.markdown(
                 f"""
                 <div class="slogan-card">
-                    <b>{index}.</b>
-                    {html.escape(slogan)}
+                    <div class="slogan-text">
+                        {html.escape(slogan)}
+                    </div>
                 </div>
                 """,
                 unsafe_allow_html=True
             )
 
-        st.download_button(
-            "⬇️ Download slogans",
-            data="\n".join(st.session_state.slogans),
-            file_name="slogans.txt",
-            mime="text/plain"
-        )
-
-        if st.session_state.user:
-
-            if st.button("💾 Save slogans to Supabase"):
-                try:
-                    rows = []
-
-                    for slogan in st.session_state.slogans:
-                        rows.append({
-                            "user_id": st.session_state.user.id,
-                            "brand_name": st.session_state.brand_name,
-                            "category": st.session_state.category,
-                            "product_description": (
-                                st.session_state.description
-                            ),
-                            "tone": st.session_state.tone,
-                            "slogan_text": slogan
-                        })
-
-                    supabase.table("slogans").insert(
-                        rows
-                    ).execute()
-
-                    st.success(
-                        "Slogans saved successfully to Supabase!"
-                    )
-
-                    st.rerun()
-
-                except Exception as error:
-                    st.error(f"Could not save slogans: {error}")
-
-        else:
-            st.info("Login to save your slogans.")
+            if st.session_state.user:
+                if st.button(
+                    f"💾 Save slogan {index + 1}",
+                    key=f"save_{index}",
+                    use_container_width=True
+                ):
+                    save_slogan(slogan)
+            else:
+                st.caption("Log in to save your slogan ideas.")
 
     else:
-        st.info(
-            "Enter your brand details and generate slogans."
-        )
+        st.info("Enter your brand details and generate slogans.")
+
 
 # --------------------------------------------------
-# SUPABASE SAVED HISTORY
+# SAVED SLOGANS
 # --------------------------------------------------
 
 st.divider()
-st.subheader("🗂️ Saved Slogan History")
+st.header("📚 Your saved slogans")
 
-if not st.session_state.user:
-    st.info("Login to view your saved slogans.")
+if st.session_state.user:
+    if st.button("Refresh saved slogans"):
+        st.rerun()
 
-elif supabase_connected:
+    saved_slogans = load_saved_slogans()
 
-    try:
-        response = (
-            supabase.table("slogans")
-            .select("*")
-            .eq("user_id", st.session_state.user.id)
-            .order("created_at", desc=True)
-            .limit(100)
-            .execute()
-        )
+    if saved_slogans:
+        for item in saved_slogans:
+            st.markdown(
+                f"""
+                <div class="slogan-card">
+                    <div class="slogan-text">
+                        {html.escape(item.get("slogan_text", ""))}
+                    </div>
+                    <div class="subtitle">
+                        Brand: {html.escape(item.get("brand_name", ""))}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
 
-        saved_records = response.data or []
-
-        if not saved_records:
-            st.info("You haven't saved any slogans yet.")
-
-        for record in saved_records:
-
-            with st.expander(
-                f"{record['brand_name']} — {record['tone']}"
+            if st.button(
+                "Delete this slogan",
+                key=f"delete_{item.get('id')}"
             ):
-                st.write(record["slogan_text"])
+                delete_slogan(item.get("id"))
+    else:
+        st.info("You have not saved any slogans yet.")
 
-                st.caption(
-                    f"Category: {record.get('category', '')}"
-                )
-
-                delete_button = st.button(
-                    "Delete slogan",
-                    key=f"delete_{record['id']}"
-                )
-
-                if delete_button:
-                    (
-                        supabase.table("slogans")
-                        .delete()
-                        .eq("id", record["id"])
-                        .eq(
-                            "user_id",
-                            st.session_state.user.id
-                        )
-                        .execute()
-                    )
-
-                    st.success("Slogan deleted.")
-                    st.rerun()
-
-    except Exception as error:
-        st.error(f"Could not load saved history: {error}")
-
-# --------------------------------------------------
-# FOOTER
-# --------------------------------------------------
-
-st.divider()
-
-st.caption(
-    "SloganMaker AI | Streamlit | Hugging Face FLAN-T5 | "
-    "Supabase PostgreSQL"
-)
+else:
+    st.info("Log in to view your saved slogans.")
